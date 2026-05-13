@@ -1,0 +1,42 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>Signal Snack - Arcade Game</title>
+    <link rel="stylesheet" href="styles.css">
+</head>
+<body>
+    <div id="game-container">
+        <canvas id="gameCanvas" width="800" height="600"></canvas>
+        
+        <div id="hud">
+            <div id="score-display">SCORE: 00000000</div>
+            <div id="health-display">HP: █ █ █</div>
+            <div id="wave-display">WAVE: 1</div>
+        </div>
+
+        <div id="game-over-screen" class="hidden">
+            <div id="game-over-content">
+                <h1>💀 SYSTEM CRASHED 💀</h1>
+                <p id="narrator-quote">Threat neutralized.</p>
+                <div id="stats">
+                    <p>Final Score: <span id="final-score">0</span></p>
+                    <p>Survival Time: <span id="survival-time">0</span>s</p>
+                </div>
+                <div id="leaderboard"></div>
+                <button id="restart-btn">[ RESTART ]</button>
+            </div>
+        </div>
+    </div>
+
+    <script src="audio.js"></script>
+    <script src="utilities.js"></script>
+    <script src="player.js"></script>
+    <script src="enemies.js"></script>
+    <script src="effects.js"></script>
+    <script src="mutations.js"></script>
+    <script src="leaderboard.js"></script>
+    <script src="game.js"></script>
+</body>
+</html>

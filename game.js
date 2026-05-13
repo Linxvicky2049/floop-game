@@ -9,6 +9,7 @@ const waveDisplay = document.getElementById('wave-display');
 const narratorQuote = document.getElementById('narrator-quote');
 const finalScore = document.getElementById('final-score');
 const survivalTime = document.getElementById('survival-time');
+const leaderboardDisplay = document.getElementById('leaderboard');
 
 let player;
 let enemies = [];
@@ -18,7 +19,11 @@ let gameRunning = true;
 let gameTime = 0;
 let wave = 1;
 let enemySpawnTimer = 0;
-let enemySpawnRate = 120; // Spawn every 2 seconds initially
+let enemySpawnRate = 120;
+let boss = null;
+let bossActive = false;
+let mutationSystem;
+let leaderboardManager;
 
 const keys = {};
 
@@ -44,11 +49,14 @@ function init() {
     enemies = [];
     signals = [];
     effects = new EffectsManager();
+    mutationSystem = new MutationSystem();
     gameRunning = true;
     gameTime = 0;
     wave = 1;
     enemySpawnTimer = 0;
     enemySpawnRate = 120;
+    boss = null;
+    bossActive = false;
     audioManager.init();
     gameOverScreen.classList.add('hidden');
 }
@@ -62,7 +70,7 @@ function spawnSignals(count = 3) {
 }
 
 function spawnEnemy() {
-    const types = ['antivirus', 'firewall', 'packethound'];
+    const types = ['antivirus', 'firewall', 'packethound', 'memoryleak', 'timefracture'];
     const randomSide = Math.random();
     let x, y;
 
@@ -80,21 +88,39 @@ function spawnEnemy() {
         y = Math.random() * canvas.height;
     }
 
-    const type = Math.random() < 0.5 ? 'antivirus' : (Math.random() < 0.7 ? 'firewall' : 'packethound');
+    // Weighted enemy selection
+    const rand = Math.random();
+    let type;
+    if (rand < 0.35) type = 'antivirus';
+    else if (rand < 0.6) type = 'firewall';
+    else if (rand < 0.8) type = 'packethound';
+    else if (rand < 0.9) type = 'memoryleak';
+    else type = 'timefracture';
 
     if (type === 'antivirus') {
         enemies.push(new AntivirusEye(x, y));
     } else if (type === 'firewall') {
         enemies.push(new FirewallBeam(x, y));
-    } else {
+    } else if (type === 'packethound') {
         enemies.push(new PacketHound(x, y));
+    } else if (type === 'memoryleak') {
+        enemies.push(new MemoryLeak(x, y));
+    } else if (type === 'timefracture') {
+        enemies.push(new TimeFracture(x, y));
     }
+}
+
+function spawnBoss() {
+    boss = new KernelJudge(canvas.width / 2, canvas.height / 2);
+    bossActive = true;
+    audioManager.playSound('boss');
 }
 
 function update() {
     if (!gameRunning) return;
 
     player.update(keys, canvas.width, canvas.height);
+    mutationSystem.update();
 
     // Update signals
     signals.forEach(signal => signal.update());
@@ -111,7 +137,7 @@ function update() {
         return true;
     });
 
-    // Respawn signals if depleted
+    // Respawn signals
     if (signals.length < 5 && Math.random() < 0.05) {
         spawnSignals(1);
     }
@@ -121,12 +147,45 @@ function update() {
         enemy.update(player.x, player.y, canvas.width, canvas.height);
     });
 
+    // Update boss
+    if (boss) {
+        boss.update(player.x, player.y, canvas.width, canvas.height);
+
+        // Check boss projectile collisions
+        boss.projectiles = boss.projectiles.filter(projectile => {
+            const dx = player.x - projectile.x;
+            const dy = player.y - projectile.y;
+            const distance = Math.sqrt(dx * dx + dy * dy);
+
+            if (distance < player.width + projectile.size) {
+                player.takeDamage();
+                effects.addParticles(projectile.x, projectile.y, '#ff00ff', 15, 3);
+                audioManager.playSound('damage');
+                return false;
+            }
+            return true;
+        });
+
+        // Check if boss defeated
+        if (boss.health <= 0) {
+            player.addScore(5000);
+            effects.addParticles(boss.x, boss.y, '#ffff00', 50, 8);
+            boss = null;
+            bossActive = false;
+        }
+    }
+
     // Spawn enemies
     enemySpawnTimer++;
-    if (enemySpawnTimer >= enemySpawnRate) {
+    if (!bossActive && enemySpawnTimer >= enemySpawnRate) {
         spawnEnemy();
         enemySpawnTimer = 0;
-        enemySpawnRate = Math.max(60, enemySpawnRate - 2); // Speed up spawn rate
+        enemySpawnRate = Math.max(60, enemySpawnRate - 2);
+    }
+
+    // Boss spawn at wave 5+
+    if (!bossActive && wave >= 5 && Math.random() < 0.001) {
+        spawnBoss();
     }
 
     // Check collision with enemies
@@ -149,24 +208,49 @@ function update() {
             collides = distance < player.width + enemy.size;
         }
 
-        if (collides) {
-            player.takeDamage();
-            effects.addParticles(player.x, player.y, '#ff00ff', 20, 4);
-            audioManager.playSound('damage');
+        if (collides && !player.invulnerable) {
+            if (player.predator && enemy.health > 0) {
+                player.health = Math.min(player.maxHealth, player.health + 1);
+                enemy.health = 0;
+                audioManager.playSound('collect');
+            } else if (player.errorBloom) {
+                // Explosion damages nearby enemies
+                enemies.forEach(e => {
+                    const dx = e.x - player.x;
+                    const dy = e.y - player.y;
+                    if (Math.sqrt(dx * dx + dy * dy) < 100) {
+                        e.takeDamage(1);
+                    }
+                });
+                player.takeDamage();
+                audioManager.playSound('damage');
+            } else {
+                player.takeDamage();
+                effects.addParticles(player.x, player.y, '#ff00ff', 20, 4);
+                audioManager.playSound('damage');
+            }
         }
     });
 
     // Remove dead enemies
-    enemies = enemies.filter(enemy => enemy.health > 0);
+    enemies = enemies.filter(enemy => {
+        if (enemy.health <= 0 && Math.random() < 0.3) {
+            effects.addParticles(enemy.x, enemy.y, '#ff00ff', 10, 2);
+            player.addScore(100);
+        }
+        return enemy.health > 0;
+    });
 
     effects.update();
-
     gameTime++;
 
     // Difficulty scaling
     if (gameTime % 300 === 0) {
-        wave = Math.floor(gameTime / 300);
+        wave = Math.floor(gameTime / 300) + 1;
     }
+
+    // Update audio danger level
+    audioManager.updateDanger(enemies.length, boss ? boss.health : 0);
 
     if (!player.isAlive()) {
         endGame();
@@ -174,7 +258,7 @@ function update() {
 }
 
 function draw() {
-    // Clear canvas with fade effect
+    // Clear canvas
     ctx.fillStyle = '#0a0e27';
     ctx.fillRect(0, 0, canvas.width, canvas.height);
 
@@ -187,20 +271,28 @@ function draw() {
     // Draw enemies
     enemies.forEach(enemy => enemy.draw(ctx));
 
+    // Draw boss
+    if (boss) {
+        boss.draw(ctx);
+    }
+
     // Draw player
     player.draw(ctx);
 
     // Draw effects
     effects.draw(ctx);
 
+    // Draw mutation UI if active
+    mutationSystem.drawMutationUI(ctx, canvas.width, canvas.height);
+
     // CRT effect
     drawCRTEffect(ctx, canvas.width, canvas.height);
 }
 
 function updateUI() {
-    scoreDisplay.textContent = `SCORE: ${player.score}`;
+    scoreDisplay.textContent = `SCORE: ${formatScore(player.score)}`;
     healthDisplay.textContent = `HP: ${getHealthBar(player.health, player.maxHealth)}`;
-    waveDisplay.textContent = `WAVE: ${wave}`;
+    waveDisplay.textContent = `WAVE: ${wave}${bossActive ? ' 👾 BOSS' : ''}`;
 }
 
 function endGame() {
@@ -209,8 +301,15 @@ function endGame() {
 
     const deathQuotes = narratorQuotes.death;
     narratorQuote.textContent = deathQuotes[Math.floor(Math.random() * deathQuotes.length)];
-    finalScore.textContent = player.score;
-    survivalTime.textContent = Math.floor(gameTime / 60);
+    finalScore.textContent = formatScore(player.score);
+    survivalTime.textContent = formatTime(gameTime);
+
+    // Add to leaderboard
+    const isHighScore = leaderboardManager.addScore(player.score, Math.floor(gameTime / 60), mutationSystem.activeMutations);
+    if (isHighScore) {
+        narratorQuote.textContent = '🏆 NEW HIGH SCORE 🏆';
+    }
+
     gameOverScreen.classList.remove('hidden');
 }
 
@@ -224,6 +323,17 @@ function gameLoop() {
 // Event listeners
 document.addEventListener('keydown', (e) => {
     keys[e.key] = true;
+
+    // Mutation selection
+    if (mutationSystem.showMutationUI) {
+        const num = parseInt(e.key);
+        if (num >= 1 && num <= 3) {
+            const mutation = mutationSystem.currentOptions[num - 1];
+            if (mutation) {
+                mutationSystem.applyMutation(mutation, player);
+            }
+        }
+    }
 });
 
 document.addEventListener('keyup', (e) => {
@@ -236,6 +346,7 @@ restartBtn.addEventListener('click', () => {
 });
 
 // Start game
+leaderboardManager = new LeaderboardManager();
 init();
 spawnSignals(5);
 gameLoop();
