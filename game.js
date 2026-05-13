@@ -24,6 +24,11 @@ let boss = null;
 let bossActive = false;
 let mutationSystem;
 let leaderboardManager;
+let eventSystem;
+let narrator;
+let spectacleSystem;
+let ghostSystem;
+let lastMutations = [];
 
 const keys = {};
 
@@ -50,6 +55,11 @@ function init() {
     signals = [];
     effects = new EffectsManager();
     mutationSystem = new MutationSystem();
+    eventSystem = new EventSystem();
+    narrator = new AInarrator();
+    spectacleSystem = new SpectacleSystem();
+    ghostSystem = new GhostSystem();
+    ghostSystem.startRecording();
     gameRunning = true;
     gameTime = 0;
     wave = 1;
@@ -59,6 +69,7 @@ function init() {
     bossActive = false;
     audioManager.init();
     gameOverScreen.classList.add('hidden');
+    lastMutations = [];
 }
 
 function spawnSignals(count = 3) {
@@ -121,6 +132,12 @@ function update() {
 
     player.update(keys, canvas.width, canvas.height);
     mutationSystem.update();
+    eventSystem.update(player.x, player.y);
+    spectacleSystem.update();
+    ghostSystem.update();
+
+    // Record ghost frame
+    ghostSystem.recordFrame(player.x, player.y, player.evolution);
 
     // Update signals
     signals.forEach(signal => signal.update());
@@ -252,6 +269,22 @@ function update() {
     // Update audio danger level
     audioManager.updateDanger(enemies.length, boss ? boss.health : 0);
 
+    // Check for evolution
+    if (player.evolutionUpdated) {
+        effects.addParticles(player.x, player.y, '#ff00ff', 30, 5);
+        player.evolutionUpdated = false;
+    }
+
+    // Narrator update
+    const gameState = {
+        health: player.health,
+        score: player.score,
+        wave: wave,
+        bossSpawned: bossActive,
+        survivalTime: gameTime / 60
+    };
+    narrator.update(gameState);
+
     if (!player.isAlive()) {
         endGame();
     }
@@ -265,6 +298,9 @@ function draw() {
     // Background effects
     drawGrid(ctx, canvas.width, canvas.height);
 
+    // Arena events
+    eventSystem.draw(ctx, player.x, player.y);
+
     // Draw signals
     signals.forEach(signal => signal.draw(ctx));
 
@@ -276,6 +312,9 @@ function draw() {
         boss.draw(ctx);
     }
 
+    // Draw ghosts
+    ghostSystem.draw(ctx);
+
     // Draw player
     player.draw(ctx);
 
@@ -284,6 +323,9 @@ function draw() {
 
     // Draw mutation UI if active
     mutationSystem.drawMutationUI(ctx, canvas.width, canvas.height);
+
+    // Draw spectacles
+    spectacleSystem.draw(ctx, canvas.width, canvas.height);
 
     // CRT effect
     drawCRTEffect(ctx, canvas.width, canvas.height);
@@ -297,6 +339,7 @@ function updateUI() {
 
 function endGame() {
     gameRunning = false;
+    ghostSystem.stopRecording();
     audioManager.playSound('gameover');
 
     const deathQuotes = narratorQuotes.death;
@@ -330,7 +373,15 @@ document.addEventListener('keydown', (e) => {
         if (num >= 1 && num <= 3) {
             const mutation = mutationSystem.currentOptions[num - 1];
             if (mutation) {
+                lastMutations.push(mutation.name);
                 mutationSystem.applyMutation(mutation, player);
+
+                // Check for spectacle combos
+                const spectacle = spectacleSystem.checkCombos(lastMutations);
+                if (spectacle) {
+                    spectacleSystem.activeSpectacles.push(spectacle);
+                    player.addScore(spectacle.bonusPoints || 0);
+                }
             }
         }
     }
